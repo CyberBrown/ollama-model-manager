@@ -1,0 +1,17 @@
+{
+  "name": "ollama-model-manager",
+  "version": "0.1.0",
+  "description": "Web UI for browsing HuggingFace models and importing to Ollama",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "start": "bun run src/index.ts",
+    "build": "bun build src/index.ts --outdir dist --target node"
+  },
+  "dependencies": {
+    "hono": "^4.4.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

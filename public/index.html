@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ollama Model Manager</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .tab-active { border-bottom: 2px solid #3b82f6; color: #3b82f6; }
+  </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+  <div class="container mx-auto px-4 py-8 max-w-6xl">
+    <!-- Header -->
+    <div class="mb-8">
+      <h1 class="text-3xl font-bold mb-2">Ollama Model Manager</h1>
+      <p class="text-gray-400">Browse HuggingFace models and import to Ollama</p>
+    </div>
+
+    <!-- Tabs -->
+    <div class="flex border-b border-gray-700 mb-6">
+      <button onclick="showTab('browse')" id="tab-browse" class="px-4 py-2 tab-active">Browse Models</button>
+      <button onclick="showTab('installed')" id="tab-installed" class="px-4 py-2 text-gray-400 hover:text-white">Installed</button>
+      <button onclick="showTab('downloads')" id="tab-downloads" class="px-4 py-2 text-gray-400 hover:text-white">Downloads</button>
+    </div>
+
+    <!-- Browse Tab -->
+    <div id="panel-browse">
+      <!-- Search -->
+      <div class="flex gap-4 mb-6">
+        <input
+          type="text"
+          id="search-input"
+          placeholder="Search for models (e.g., llama, mistral, qwen)..."
+          class="flex-1 bg-gray-800 border border-gray-700 rounded-lg px-4 py-2 focus:outline-none focus:border-blue-500"
+          onkeydown="if(event.key==='Enter') searchModels()"
+        >
+        <button onclick="searchModels()" class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-lg font-medium">
+          Search
+        </button>
+      </div>
+
+      <!-- Quick filters -->
+      <div class="flex gap-2 mb-6">
+        <span class="text-gray-400 text-sm">Popular:</span>
+        <button onclick="quickSearch('llama')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Llama</button>
+        <button onclick="quickSearch('mistral')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Mistral</button>
+        <button onclick="quickSearch('qwen')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Qwen</button>
+        <button onclick="quickSearch('deepseek')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">DeepSeek</button>
+        <button onclick="quickSearch('phi')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Phi</button>
+        <button onclick="quickSearch('codestral')" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Codestral</button>
+      </div>
+
+      <!-- Results -->
+      <div id="search-results" class="grid gap-4">
+        <p class="text-gray-500">Search for models to get started</p>
+      </div>
+    </div>
+
+    <!-- Installed Tab -->
+    <div id="panel-installed" class="hidden">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-xl font-semibold">Installed Ollama Models</h2>
+        <button onclick="loadInstalledModels()" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Refresh</button>
+      </div>
+      <div id="installed-models" class="grid gap-4">
+        <p class="text-gray-500">Loading...</p>
+      </div>
+    </div>
+
+    <!-- Downloads Tab -->
+    <div id="panel-downloads" class="hidden">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-xl font-semibold">Downloaded GGUF Files</h2>
+        <button onclick="loadDownloads()" class="text-sm bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded">Refresh</button>
+      </div>
+      <div id="downloads-list" class="grid gap-4">
+        <p class="text-gray-500">Loading...</p>
+      </div>
+    </div>
+
+    <!-- Model Detail Modal -->
+    <div id="model-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+      <div class="bg-gray-800 rounded-lg p-6 max-w-2xl w-full mx-4 max-h-[80vh] overflow-y-auto">
+        <div class="flex justify-between items-start mb-4">
+          <h2 id="modal-title" class="text-xl font-bold"></h2>
+          <button onclick="closeModal()" class="text-gray-400 hover:text-white text-2xl">&times;</button>
+        </div>
+        <div id="modal-content"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = '';
+
+    // Tab switching
+    function showTab(tab) {
+      ['browse', 'installed', 'downloads'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+        document.getElementById(`tab-${t}`).classList.toggle('tab-active', t === tab);
+        document.getElementById(`tab-${t}`).classList.toggle('text-gray-400', t !== tab);
+      });
+      if (tab === 'installed') loadInstalledModels();
+      if (tab === 'downloads') loadDownloads();
+    }
+
+    // Search models
+    async function searchModels() {
+      const query = document.getElementById('search-input').value;
+      const resultsDiv = document.getElementById('search-results');
+      resultsDiv.innerHTML = '<p class="text-gray-500">Searching...</p>';
+
+      try {
+        const res = await fetch(`${API}/api/hf/search?q=${encodeURIComponent(query)}&limit=20`);
+        const models = await res.json();
+
+        if (models.length === 0) {
+          resultsDiv.innerHTML = '<p class="text-gray-500">No GGUF models found</p>';
+          return;
+        }
+
+        resultsDiv.innerHTML = models.map(m => `
+          <div class="bg-gray-800 rounded-lg p-4 hover:bg-gray-750 cursor-pointer" onclick="showModelDetail('${m.modelId}')">
+            <div class="flex justify-between items-start">
+              <div>
+                <h3 class="font-semibold text-lg">${m.modelId}</h3>
+                <p class="text-gray-400 text-sm mt-1">${m.downloads?.toLocaleString() || 0} downloads</p>
+              </div>
+              <div class="flex gap-2">
+                ${m.tags?.slice(0, 3).map(t => `<span class="text-xs bg-gray-700 px-2 py-1 rounded">${t}</span>`).join('') || ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+      } catch (error) {
+        resultsDiv.innerHTML = `<p class="text-red-500">Error: ${error.message}</p>`;
+      }
+    }
+
+    function quickSearch(term) {
+      document.getElementById('search-input').value = term;
+      searchModels();
+    }
+
+    // Show model detail
+    async function showModelDetail(modelId) {
+      const [author, name] = modelId.split('/');
+      const modal = document.getElementById('model-modal');
+      const title = document.getElementById('modal-title');
+      const content = document.getElementById('modal-content');
+
+      title.textContent = modelId;
+      content.innerHTML = '<p class="text-gray-500">Loading...</p>';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      try {
+        const res = await fetch(`${API}/api/hf/model/${author}/${name}`);
+        const model = await res.json();
+
+        if (model.ggufFiles?.length === 0) {
+          content.innerHTML = '<p class="text-gray-500">No GGUF files found in this repository</p>';
+          return;
+        }
+
+        content.innerHTML = `
+          <p class="text-gray-400 mb-4">${model.description || 'No description'}</p>
+          <h3 class="font-semibold mb-2">Available GGUF Files:</h3>
+          <div class="space-y-2">
+            ${model.ggufFiles?.map(f => `
+              <div class="bg-gray-700 rounded p-3 flex justify-between items-center">
+                <div>
+                  <p class="font-medium">${f.name}</p>
+                  <p class="text-sm text-gray-400">${f.sizeHuman}</p>
+                </div>
+                <button
+                  onclick="downloadModel('${modelId}', '${f.name}', '${f.downloadUrl}')"
+                  class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm"
+                >
+                  Download
+                </button>
+              </div>
+            `).join('') || '<p class="text-gray-500">No GGUF files</p>'}
+          </div>
+          <div class="mt-4 pt-4 border-t border-gray-700">
+            <h3 class="font-semibold mb-2">Or pull directly to Ollama:</h3>
+            <div class="flex gap-2">
+              <input
+                type="text"
+                id="ollama-pull-name"
+                value="hf.co/${modelId}"
+                class="flex-1 bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm"
+              >
+              <button
+                onclick="pullToOllama()"
+                class="bg-green-600 hover:bg-green-700 px-4 py-2 rounded text-sm"
+              >
+                Pull to Ollama
+              </button>
+            </div>
+          </div>
+        `;
+      } catch (error) {
+        content.innerHTML = `<p class="text-red-500">Error: ${error.message}</p>`;
+      }
+    }
+
+    function closeModal() {
+      document.getElementById('model-modal').classList.add('hidden');
+      document.getElementById('model-modal').classList.remove('flex');
+    }
+
+    // Download model
+    async function downloadModel(modelId, fileName, downloadUrl) {
+      try {
+        const res = await fetch(`${API}/api/download`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelId, fileName, downloadUrl })
+        });
+        const result = await res.json();
+        if (result.error) throw new Error(result.error);
+        alert(`Download started: ${fileName}\nCheck the Downloads tab for progress.`);
+        closeModal();
+      } catch (error) {
+        alert(`Error: ${error.message}`);
+      }
+    }
+
+    // Pull to Ollama
+    async function pullToOllama() {
+      const modelName = document.getElementById('ollama-pull-name').value;
+      try {
+        const res = await fetch(`${API}/api/ollama/pull`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelName })
+        });
+        const result = await res.json();
+        if (result.error) throw new Error(result.error);
+        alert(`Pull started: ${modelName}\nCheck the Installed tab for progress.`);
+        closeModal();
+      } catch (error) {
+        alert(`Error: ${error.message}`);
+      }
+    }
+
+    // Load installed models
+    async function loadInstalledModels() {
+      const div = document.getElementById('installed-models');
+      try {
+        const res = await fetch(`${API}/api/ollama/models`);
+        const models = await res.json();
+
+        if (models.length === 0) {
+          div.innerHTML = '<p class="text-gray-500">No models installed</p>';
+          return;
+        }
+
+        div.innerHTML = models.map(m => `
+          <div class="bg-gray-800 rounded-lg p-4 flex justify-between items-center">
+            <div>
+              <h3 class="font-semibold">${m.name}</h3>
+              <p class="text-gray-400 text-sm">${m.size} • ${m.modified}</p>
+            </div>
+            <button
+              onclick="deleteModel('${m.name}')"
+              class="bg-red-600 hover:bg-red-700 px-3 py-1 rounded text-sm"
+            >
+              Delete
+            </button>
+          </div>
+        `).join('');
+      } catch (error) {
+        div.innerHTML = `<p class="text-red-500">Error: ${error.message}</p>`;
+      }
+    }
+
+    // Delete model
+    async function deleteModel(name) {
+      if (!confirm(`Delete model "${name}"?`)) return;
+      try {
+        await fetch(`${API}/api/ollama/model/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        loadInstalledModels();
+      } catch (error) {
+        alert(`Error: ${error.message}`);
+      }
+    }
+
+    // Load downloads
+    async function loadDownloads() {
+      const div = document.getElementById('downloads-list');
+      try {
+        const res = await fetch(`${API}/api/downloads`);
+        const downloads = await res.json();
+
+        if (downloads.length === 0) {
+          div.innerHTML = '<p class="text-gray-500">No downloaded files</p>';
+          return;
+        }
+
+        div.innerHTML = downloads.map(d => `
+          <div class="bg-gray-800 rounded-lg p-4 flex justify-between items-center">
+            <div>
+              <h3 class="font-semibold">${d.name}</h3>
+              <p class="text-gray-400 text-sm">${d.sizeHuman}</p>
+            </div>
+            <button
+              onclick="importToOllama('${d.path}', '${d.name.replace('.gguf', '')}')"
+              class="bg-green-600 hover:bg-green-700 px-3 py-1 rounded text-sm"
+            >
+              Import to Ollama
+            </button>
+          </div>
+        `).join('');
+      } catch (error) {
+        div.innerHTML = `<p class="text-red-500">Error: ${error.message}</p>`;
+      }
+    }
+
+    // Import to Ollama
+    async function importToOllama(ggufPath, defaultName) {
+      const modelName = prompt('Enter model name for Ollama:', defaultName);
+      if (!modelName) return;
+
+      try {
+        const res = await fetch(`${API}/api/ollama/import`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ggufPath, modelName })
+        });
+        const result = await res.json();
+        if (result.error) throw new Error(result.error);
+        alert(`Model imported successfully: ${modelName}`);
+        showTab('installed');
+      } catch (error) {
+        alert(`Error: ${error.message}`);
+      }
+    }
+
+    // Initial load
+    loadInstalledModels();
+  </script>
+</body>
+</html>
